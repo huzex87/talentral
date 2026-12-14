@@ -86,6 +86,14 @@ export function invoiceTotals(t: FeeTerms): InvoiceTotals | null {
 export const naira = (n: number) => `₦${Math.round(n).toLocaleString('en-NG')}`;
 
 // An unpaid invoice past its due date is overdue (dates in West Africa Time, as YYYY-MM-DD).
+// A hub invoice: one typed amount plus optional VAT, whole naira, rounded half up like the database.
+export function hubInvoiceTotals(amount: number, vatPercent = 0): InvoiceTotals | null {
+  if (!Number.isFinite(amount) || amount <= 0 || !Number.isFinite(vatPercent) || vatPercent < 0 || vatPercent > 20) return null;
+  const subtotal = Math.round(amount);
+  const vat = Math.round((subtotal * vatPercent) / 100);
+  return { subtotal, vat, total: subtotal + vat };
+}
+
 export function invoiceOverdue(inv: { status: InvoiceStatus; due_on: string }, today: string): boolean {
   return inv.status === 'issued' && inv.due_on < today;
 }

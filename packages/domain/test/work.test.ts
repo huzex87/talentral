@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { addWorkingDays, alertHours, annualPayFromRange, invoiceOverdue, invoiceTotals, naira, shortlistState, timeLeft } from '../src';
+import { addWorkingDays, alertHours, annualPayFromRange, hubInvoiceTotals, invoiceOverdue, invoiceTotals, naira, shortlistState, timeLeft } from '../src';
 
 // Times are written in West Africa Time (UTC+1).
 const wat = (s: string) => new Date(`${s}+01:00`);
@@ -72,5 +72,18 @@ describe('job alerts', () => {
     expect(alertHours(wat('2026-10-12T07:00:00'))).toBe(true);
     expect(alertHours(wat('2026-10-12T20:59:00'))).toBe(true);
     expect(alertHours(wat('2026-10-12T21:00:00'))).toBe(false);
+  });
+});
+
+describe('hub invoice totals', () => {
+  it('adds VAT on the typed amount in whole naira', () => {
+    expect(hubInvoiceTotals(50_000)).toEqual({ subtotal: 50_000, vat: 0, total: 50_000 });
+    expect(hubInvoiceTotals(50_000, 7.5)).toEqual({ subtotal: 50_000, vat: 3_750, total: 53_750 });
+  });
+  it('refuses missing amounts and VAT out of range', () => {
+    expect(hubInvoiceTotals(0)).toBeNull();
+    expect(hubInvoiceTotals(-5)).toBeNull();
+    expect(hubInvoiceTotals(Number.NaN)).toBeNull();
+    expect(hubInvoiceTotals(10_000, 25)).toBeNull();
   });
 });

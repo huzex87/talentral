@@ -1807,3 +1807,70 @@ describe('the course library', () => {
     await as(ids.platform!, (tx) => tx`update courses set status = 'published' where id = ${w.course!}`);
   });
 });
+
+describe('hub invoices', () => {
+  const due = new Date(Date.now() + 30 * 86_400_000).toISOString().slice(0, 10);
+  const yesterday = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
+  const tomorrowPlus = new Date(Date.now() + 3 * 86_400_000).toISOString().slice(0, 10);
+  const issue = (user: string, tenant: string, amount = 50_000, vat = 0, on: string = due) =>
+    as(user, (tx) => tx<{ id: string }[]>`select app.issue_hub_invoice(${tenant}, 'Founding hub plan, one cohort', ${amount}, ${vat}, ${on}, 'Cohort close') as id`);
+
+  it('lets only the platform team issue, numbered in the shared TAL series', async () => {
+    const [a] = await issue(ids.platform!, ids['hub-one']!, 50_000, 7.5);
+    const [b] = await issue(ids.platform!, ids['hub-two']!);
+    const rows = await as(ids.platform!, (tx) => tx<{ id: string; number: string; total: string; vat: string; hub_name: string; status: string }[]>`
+      select id, number, total::text, vat::text, hub_name, status from hub_invoices where id in (${a!.id}, ${b!.id}) order by number`);
+    expect(rows).toHaveLength(2);
+    expect(rows[0]!.number).toMatch(/^TAL-\d{4}-\d{4}$/);
+    expect(Number(rows[1]!.number.slice(-4))).toBe(Number(rows[0]!.number.slice(-4)) + 1);
+    const one = rows.find((r) => r.id === a!.id)!;
+    expect(one).toMatchObject({ vat: '3750', total: '53750', status: 'issued' });
+    const [counter] = await sql<{ last: number }[]>`select last from invoice_counters order by year desc limit 1`;
+    expect(counter!.last).toBe(Number(rows[1]!.number.slice(-4)));
+    const log = await as(ids.platform!, (tx) => tx`select action from audit_log where target_id = ${a!.id}`);
+    expect(log.map((r) => r.action)).toEqual(['hub_invoice.issued']);
+    await expect(issue(ids.owner1!, ids['hub-one']!)).rejects.toThrow(/platform team/);
+    await expect(issue(ids.platform!, ids['hub-one']!, 0)).rejects.toThrow(/Enter the amount/);
+    await expect(issue(ids.platform!, ids['hub-one']!, 1000, 0, yesterday)).rejects.toThrow(/past/);
+    await expect(issue(ids.platform!, ids['hub-one']!, 1000, 25)).rejects.toThrow(/VAT/);
+  });
+
+  it('shows each hub only its own invoices, to owners and admins', async () => {
+    const own = await as(ids.owner1!, (tx) => tx<{ tenant_id: string }[]>`select tenant_id from hub_invoices`);
+    expect(own.length).toBeGreaterThan(0);
+    expect(own.every((r) => r.tenant_id === ids['hub-one'])).toBe(true);
+    expect(await as(ids.admin1!, (tx) => tx`select id from hub_invoices`)).toHaveLength(own.length);
+    expect(await as(ids.reviewer1!, (tx) => tx`select id from hub_invoices`)).toHaveLength(0);
+    const other = await as(ids.owner2!, (tx) => tx<{ tenant_id: string }[]>`select tenant_id from hub_invoices`);
+    expect(other.every((r) => r.tenant_id === ids['hub-two'])).toBe(true);
+    expect(await as(null, (tx) => tx`select id from hub_invoices`)).toHaveLength(0);
+  });
+
+  it('never lets anyone write the table directly', async () => {
+    await expect(as(ids.platform!, (tx) => tx`update hub_invoices set status = 'paid'`)).rejects.toThrow(/permission denied/);
+    await expect(as(ids.owner1!, (tx) => tx`delete from hub_invoices`)).rejects.toThrow(/permission denied/);
+    await expect(as(ids.platform!, (tx) => tx`insert into hub_invoices (tenant_id, number, hub_name, description, amount, total, due_on)
+      values (${ids['hub-one']!}, 'TAL-1999-0001', 'x', 'Fake one', 1, 1, ${due})`)).rejects.toThrow(/permission denied/);
+  });
+
+  it('records a payment only with a reference and a date that has passed', async () => {
+    const [inv] = await issue(ids.platform!, ids['hub-one']!);
+    const set = (user: string, status: string, ref: string | null, on: string | null, note: string | null = null) =>
+      as(user, (tx) => tx`select app.set_hub_invoice_status(${inv!.id}, ${status}, ${ref}, ${on}, ${note})`);
+    await expect(set(ids.owner1!, 'paid', 'TRF-1', yesterday)).rejects.toThrow(/platform team/);
+    await expect(set(ids.platform!, 'paid', null, yesterday)).rejects.toThrow(/payment reference/);
+    await expect(set(ids.platform!, 'paid', '   ', yesterday)).rejects.toThrow(/payment reference/);
+    await expect(set(ids.platform!, 'paid', 'TRF-1', null)).rejects.toThrow(/date the payment arrived/);
+    await expect(set(ids.platform!, 'paid', 'TRF-1', tomorrowPlus)).rejects.toThrow(/future/);
+    await set(ids.platform!, 'paid', 'TRF-1', yesterday);
+    const [paid] = await as(ids.owner1!, (tx) => tx`select status, payment_reference, paid_on::text from hub_invoices where id = ${inv!.id}`);
+    expect(paid).toMatchObject({ status: 'paid', payment_reference: 'TRF-1', paid_on: yesterday });
+    await set(ids.platform!, 'issued', null, null);
+    const [open] = await as(ids.platform!, (tx) => tx`select status, payment_reference, paid_on from hub_invoices where id = ${inv!.id}`);
+    expect(open).toMatchObject({ status: 'issued', payment_reference: null, paid_on: null });
+    await expect(set(ids.platform!, 'void', null, null, 'no')).rejects.toThrow(/at least 5/);
+    await set(ids.platform!, 'void', null, null, 'Issued by mistake');
+    const log = await as(ids.platform!, (tx) => tx`select action from audit_log where target_id = ${inv!.id} order by id`);
+    expect(log.map((r) => r.action)).toEqual(['hub_invoice.issued', 'hub_invoice.paid', 'hub_invoice.reopened', 'hub_invoice.void']);
+  });
+});
