@@ -96,6 +96,11 @@ export const AUDIT_ACTIONS: Record<string, string> = {
   'invoice.waived': 'Waived an invoice',
   'invoice.void': 'Voided an invoice',
   'invoice.reopened': 'Reopened an invoice',
+  'hub_invoice.issued': 'Issued a hub invoice',
+  'hub_invoice.paid': 'Recorded a hub invoice payment',
+  'hub_invoice.waived': 'Waived a hub invoice',
+  'hub_invoice.void': 'Voided a hub invoice',
+  'hub_invoice.reopened': 'Reopened a hub invoice',
 };
 
 export const AUDIT_GROUPS: Record<string, string> = {
@@ -127,6 +132,7 @@ export const AUDIT_GROUPS: Record<string, string> = {
   shortlist: 'Shortlists',
   candidate: 'Candidates',
   invoice: 'Invoices',
+  hub_invoice: 'Hub invoices',
 };
 
 // "applications.bulk_status" and "application.status" both belong to "application".
